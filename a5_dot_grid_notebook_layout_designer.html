@@ -1,0 +1,1625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>A5 Dot Grid Notebook Layout Designer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --paper-bg: #fdfbf7;
+      --paper-edge: #e8e2d5;
+      --studio-bg: #0f172a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--studio-bg);
+      color: #e2e8f0;
+      margin: 0;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .font-mono-num {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+    /* Tactile A5 Paper Sheet */
+    .a5-paper {
+      background-color: var(--paper-bg);
+      background-image: radial-gradient(rgba(120, 113, 108, 0.03) 1px, transparent 0);
+      background-size: 16px 16px;
+      box-shadow:
+        0 25px 50px -12px rgba(0, 0, 0, 0.55),
+        0 0 0 1px rgba(255, 255, 255, 0.08),
+        inset 0 0 40px rgba(180, 165, 140, 0.12);
+      position: relative;
+      transform-origin: top center;
+      transition: transform 0.15s ease-out;
+    }
+
+    /* Element selection & handles */
+    .canvas-el {
+      position: absolute;
+      cursor: grab;
+      touch-action: none;
+    }
+    .canvas-el:active {
+      cursor: grabbing;
+    }
+    .canvas-el.locked {
+      cursor: default;
+    }
+    .canvas-el.selected .selection-outline {
+      opacity: 1;
+    }
+    .selection-outline {
+      position: absolute;
+      inset: -3px;
+      border: 1.5px dashed #38bdf8;
+      border-radius: 8px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.12s ease;
+    }
+    .resize-handle {
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      background: #ffffff;
+      border: 2px solid #0284c7;
+      border-radius: 3px;
+      z-index: 30;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+      display: none;
+    }
+    .canvas-el.selected:not(.locked) .resize-handle {
+      display: block;
+    }
+    .handle-nw { top: -6px; left: -6px; cursor: nwse-resize; }
+    .handle-n  { top: -6px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+    .handle-ne { top: -6px; right: -6px; cursor: nesw-resize; }
+    .handle-e  { top: 50%; right: -6px; transform: translateY(-50%); cursor: ew-resize; }
+    .handle-se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+    .handle-s  { bottom: -6px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+    .handle-sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+    .handle-w  { top: 50%; left: -6px; transform: translateY(-50%); cursor: ew-resize; }
+
+    /* Live floating badge */
+    #live-badge {
+      position: fixed;
+      pointer-events: none;
+      z-index: 100;
+      background: rgba(15, 23, 42, 0.92);
+      color: #f8fafc;
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      padding: 4px 10px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-family: 'JetBrains Mono', monospace;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+      backdrop-filter: blur(6px);
+      display: none;
+      white-space: nowrap;
+    }
+
+    /* Toast notification */
+    #toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      padding: 8px 16px;
+      border-radius: 9999px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.22s ease;
+      z-index: 200;
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Print Styles */
+    @media print {
+      body { background: white !important; overflow: visible !important; }
+      header, aside, #live-badge, #toast, .no-print { display: none !important; }
+      #workspace-scroll {
+        padding: 0 !important;
+        overflow: visible !important;
+        display: block !important;
+      }
+      .a5-paper {
+        box-shadow: none !important;
+        transform: none !important;
+        margin: 0 auto !important;
+        page-break-inside: avoid;
+      }
+      .selection-outline, .resize-handle { display: none !important; }
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col overflow-hidden">
+
+  <!-- TOP TOOLBAR -->
+  <header class="h-14 bg-slate-900/95 border-b border-slate-800 px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-40">
+    <!-- Left: Brand + Presets -->
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="flex items-center gap-2 shrink-0">
+        <div class="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="5"></rect>
+            <circle cx="9" cy="9" r="1" fill="currentColor"></circle>
+            <circle cx="15" cy="9" r="1" fill="currentColor"></circle>
+            <circle cx="9" cy="15" r="1" fill="currentColor"></circle>
+            <circle cx="15" cy="15" r="1" fill="currentColor"></circle>
+          </svg>
+        </div>
+        <div class="hidden sm:block leading-tight">
+          <h1 class="text-sm font-semibold text-slate-100 tracking-tight">A5 Dot Grid Studio</h1>
+          <p class="text-[10px] text-slate-400 font-mono-num" id="grid-subtitle">28 × 41 dots</p>
+        </div>
+      </div>
+
+      <div class="h-5 w-px bg-slate-800 hidden md:block"></div>
+
+      <!-- Preset Selector -->
+      <div class="flex items-center gap-1 bg-slate-800/70 p-1 rounded-lg border border-slate-700/60">
+        <button onclick="applyPreset('sirianni-2x2')" class="px-2.5 py-1 text-xs font-medium rounded-md text-slate-200 hover:bg-slate-700 hover:text-white transition" title="4 equal 14x20 Sirianni cards">
+          2×2 Cards
+        </button>
+        <button onclick="applyPreset('sirianni-strips')" class="px-2.5 py-1 text-xs font-medium rounded-md text-slate-200 hover:bg-slate-700 hover:text-white transition" title="4 horizontal 28x10 Sirianni strips">
+          4 Strips
+        </button>
+        <button onclick="applyPreset('blank')" class="px-2.5 py-1 text-xs font-medium rounded-md text-slate-400 hover:bg-slate-700 hover:text-white transition" title="Clear canvas">
+          Blank
+        </button>
+      </div>
+    </div>
+
+    <!-- Center: Key Toggles -->
+    <div class="flex items-center gap-1.5 sm:gap-2">
+      <!-- Snap to Dots -->
+      <button id="btn-snap" onclick="toggleSnap()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition bg-sky-500/20 border-sky-400/50 text-sky-300">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+        <span class="hidden md:inline">Snap to Dots</span>
+      </button>
+
+      <!-- Show Skeletons -->
+      <button id="btn-skeletons" onclick="toggleGlobalSkeletons()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition bg-emerald-500/20 border-emerald-400/50 text-emerald-300">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="4" width="18" height="4" rx="1"></rect>
+          <line x1="3" y1="12" x2="15" y2="12"></line>
+          <line x1="3" y1="16" x2="21" y2="16"></line>
+          <line x1="3" y1="20" x2="12" y2="20"></line>
+        </svg>
+        <span class="hidden md:inline">Skeletons</span>
+      </button>
+
+      <!-- Show Rulers -->
+      <button id="btn-rulers" onclick="toggleRulers()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition bg-slate-800 border-slate-700 text-slate-300 hover:text-white">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 6H3v12h18V6zM7 6v4M11 6v2M15 6v4M19 6v2"></path>
+        </svg>
+        <span class="hidden lg:inline">Rulers</span>
+      </button>
+
+      <div class="h-5 w-px bg-slate-800 hidden sm:block"></div>
+
+      <!-- Undo / Redo -->
+      <div class="hidden sm:flex items-center gap-1">
+        <button onclick="undo()" id="btn-undo" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-30 transition" title="Undo (Ctrl+Z)">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+        </button>
+        <button onclick="redo()" id="btn-redo" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-30 transition" title="Redo (Ctrl+Y)">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Right: Zoom & Export -->
+    <div class="flex items-center gap-1.5 sm:gap-2">
+      <select id="zoom-select" onchange="setZoom(this.value)" class="bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-lg px-2 py-1.5 focus:outline-none focus:border-sky-500">
+        <option value="fit">Fit</option>
+        <option value="0.75">75%</option>
+        <option value="1" selected>100%</option>
+        <option value="1.25">125%</option>
+        <option value="1.5">150%</option>
+      </select>
+
+      <button onclick="exportPNG()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition" title="Export clean A5 PNG">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span class="hidden sm:inline">PNG</span>
+      </button>
+
+      <button onclick="window.print()" class="hidden md:flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition" title="Print A5 Page">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>
+        </svg>
+      </button>
+
+      <!-- Mobile panel toggles -->
+      <button onclick="toggleMobileDrawer('left')" class="lg:hidden p-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300" title="Add-ons">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <button onclick="toggleMobileDrawer('right')" class="lg:hidden p-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300" title="Inspector">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <div class="flex-1 flex overflow-hidden relative">
+
+    <!-- LEFT SIDEBAR: ADD-ONS & GRID SETTINGS -->
+    <aside id="left-sidebar" class="hidden lg:flex flex-col w-60 bg-slate-900/95 border-r border-slate-800 shrink-0 overflow-y-auto z-30 absolute lg:static inset-y-0 left-0">
+      <div class="p-3 border-b border-slate-800">
+        <h2 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2.5">Resizable Add-ons</h2>
+        <div class="grid grid-cols-1 gap-1.5">
+          <button onclick="addElement('squircle')" class="flex items-center gap-2.5 w-full p-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/50 hover:border-sky-500/40 text-left transition group">
+            <div class="w-8 h-8 rounded-md bg-slate-900 flex items-center justify-center text-sky-400 shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="6"/></svg>
+            </div>
+            <div class="min-w-0">
+              <div class="text-xs font-medium text-slate-200 group-hover:text-white">Squircle Box</div>
+              <div class="text-[10px] text-slate-400 truncate">Bend-end card + skeleton</div>
+            </div>
+          </button>
+
+          <button onclick="addElement('divider')" class="flex items-center gap-2.5 w-full p-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/50 hover:border-sky-500/40 text-left transition group">
+            <div class="w-8 h-8 rounded-md bg-slate-900 flex items-center justify-center text-amber-400 shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 15c0-3 2-3 4-3h10c2 0 4 0 4 3"/></svg>
+            </div>
+            <div class="min-w-0">
+              <div class="text-xs font-medium text-slate-200 group-hover:text-white">Bend-End Divider</div>
+              <div class="text-[10px] text-slate-400 truncate">Horizontal / Vertical line</div>
+            </div>
+          </button>
+
+          <button onclick="addElement('pill')" class="flex items-center gap-2.5 w-full p-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/50 hover:border-sky-500/40 text-left transition group">
+            <div class="w-8 h-8 rounded-md bg-slate-900 flex items-center justify-center text-emerald-400 shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="10" rx="5"/></svg>
+            </div>
+            <div class="min-w-0">
+              <div class="text-xs font-medium text-slate-200 group-hover:text-white">Title Pill / Header</div>
+              <div class="text-[10px] text-slate-400 truncate">Compact squircle label</div>
+            </div>
+          </button>
+
+          <button onclick="addElement('sketch')" class="flex items-center gap-2.5 w-full p-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/50 hover:border-sky-500/40 text-left transition group">
+            <div class="w-8 h-8 rounded-md bg-slate-900 flex items-center justify-center text-purple-400 shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"><rect x="3" y="3" width="18" height="18" rx="5"/></svg>
+            </div>
+            <div class="min-w-0">
+              <div class="text-xs font-medium text-slate-200 group-hover:text-white">Sketch Frame</div>
+              <div class="text-[10px] text-slate-400 truncate">Dashed doodle zone</div>
+            </div>
+          </button>
+
+          <button onclick="addElement('skeleton-block')" class="flex items-center gap-2.5 w-full p-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/50 hover:border-sky-500/40 text-left transition group">
+            <div class="w-8 h-8 rounded-md bg-slate-900 flex items-center justify-center text-slate-300 shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="16" y2="12"/><line x1="4" y1="18" x2="18" y2="18"/></svg>
+            </div>
+            <div class="min-w-0">
+              <div class="text-xs font-medium text-slate-200 group-hover:text-white">Skeleton Block</div>
+              <div class="text-[10px] text-slate-400 truncate">Standalone text wireframe</div>
+            </div>
+          </button>
+
+          <button onclick="addElement('hook')" class="flex items-center gap-2.5 w-full p-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/50 hover:border-sky-500/40 text-left transition group">
+            <div class="w-8 h-8 rounded-md bg-slate-900 flex items-center justify-center text-rose-400 shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="10" rx="3"/><line x1="6" y1="12" x2="18" y2="12"/></svg>
+            </div>
+            <div class="min-w-0">
+              <div class="text-xs font-medium text-slate-200 group-hover:text-white">Hook / Callout</div>
+              <div class="text-[10px] text-slate-400 truncate">Tinted takeaway banner</div>
+            </div>
+          </button>
+
+          <button onclick="addElement('checklist')" class="flex items-center gap-2.5 w-full p-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700/50 hover:border-sky-500/40 text-left transition group">
+            <div class="w-8 h-8 rounded-md bg-slate-900 flex items-center justify-center text-teal-400 shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="4" height="4" rx="1"/><line x1="10" y1="7" x2="21" y2="7"/><rect x="3" y="15" width="4" height="4" rx="1"/><line x1="10" y1="17" x2="21" y2="17"/></svg>
+            </div>
+            <div class="min-w-0">
+              <div class="text-xs font-medium text-slate-200 group-hover:text-white">Mini Checklist</div>
+              <div class="text-[10px] text-slate-400 truncate">Dot-aligned checkboxes</div>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Notebook Grid Config -->
+      <div class="p-3 border-b border-slate-800">
+        <h2 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Notebook Dot Grid</h2>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-[10px] text-slate-400 block mb-1">Columns</label>
+            <input type="number" id="input-cols" value="28" min="10" max="50" onchange="updateGridDims()" class="w-full bg-slate-800 border border-slate-700 rounded-md px-2 py-1 text-xs font-mono-num text-slate-100 focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400 block mb-1">Rows</label>
+            <input type="number" id="input-rows" value="41" min="15" max="70" onchange="updateGridDims()" class="w-full bg-slate-800 border border-slate-700 rounded-md px-2 py-1 text-xs font-mono-num text-slate-100 focus:outline-none focus:border-sky-500">
+          </div>
+        </div>
+      </div>
+
+      <!-- JSON Save/Load -->
+      <div class="p-3 mt-auto">
+        <h2 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Backup / Share</h2>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button onclick="exportJSON()" class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition">Export JSON</button>
+          <button onclick="document.getElementById('json-file-input').click()" class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition">Import JSON</button>
+          <input type="file" id="json-file-input" accept=".json" class="hidden" onchange="importJSON(event)">
+        </div>
+        <p class="text-[10px] text-slate-500 mt-2.5 leading-relaxed">
+          Shortcuts: <span class="text-slate-400">Arrows</span> nudge • <span class="text-slate-400">Shift+Arrows</span> resize • <span class="text-slate-400">Ctrl+D</span> duplicate • <span class="text-slate-400">Del</span> remove
+        </p>
+      </div>
+    </aside>
+
+    <!-- CENTER CANVAS VIEWPORT -->
+    <main id="workspace-scroll" class="flex-1 overflow-auto bg-slate-950/70 flex justify-center items-start p-6 sm:p-10 relative" onmousedown="handleCanvasBackgroundClick(event)">
+      <div id="paper-wrapper" class="relative shrink-0">
+        <!-- A5 Paper Container -->
+        <div id="a5-paper" class="a5-paper rounded-md">
+          <!-- SVG Dot Grid & Rulers Layer -->
+          <svg id="dot-grid-svg" class="absolute inset-0 w-full h-full pointer-events-none"></svg>
+          <!-- Interactive Elements Layer -->
+          <div id="elements-layer" class="absolute inset-0"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- RIGHT INSPECTOR PANEL -->
+    <aside id="right-sidebar" class="hidden lg:flex flex-col w-68 w-72 bg-slate-900/95 border-l border-slate-800 shrink-0 overflow-y-auto z-30 absolute lg:static inset-y-0 right-0">
+      <div id="inspector-empty" class="p-6 text-center my-auto">
+        <div class="w-12 h-12 rounded-2xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-center mx-auto mb-3 text-slate-500">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        </div>
+        <h3 class="text-sm font-medium text-slate-300">No Element Selected</h3>
+        <p class="text-xs text-slate-500 mt-1 leading-relaxed">Click any squircle box or add-on on the A5 page to customize its bend ends, ink, and placeholder skeleton.</p>
+      </div>
+
+      <div id="inspector-content" class="hidden p-3.5 space-y-4">
+        <!-- Header & Actions -->
+        <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+          <div>
+            <span id="insp-type-badge" class="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-sky-500/15 text-sky-400">Squircle Box</span>
+          </div>
+          <div class="flex items-center gap-1">
+            <button onclick="duplicateSelected()" class="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition" title="Duplicate (Ctrl+D)">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+            <button onclick="toggleLockSelected()" id="insp-btn-lock" class="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition" title="Lock / Unlock">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </button>
+            <button onclick="deleteSelected()" class="p-1.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition" title="Delete">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Custom Label -->
+        <div>
+          <label class="text-[11px] font-medium text-slate-400 block mb-1">Label / Title</label>
+          <input type="text" id="insp-label" oninput="updateSelectedProp('label', this.value)" placeholder="e.g. Card 1: Core Concept" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500">
+        </div>
+
+        <!-- Dot Coordinates & Size -->
+        <div>
+          <label class="text-[11px] font-medium text-slate-400 block mb-1.5">Dot Coordinates & Size</label>
+          <div class="grid grid-cols-4 gap-1.5">
+            <div>
+              <span class="text-[9px] text-slate-500 block">Col</span>
+              <input type="number" id="insp-x" step="1" onchange="updateSelectedGeom('x', this.value)" class="w-full bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-xs font-mono-num text-slate-100">
+            </div>
+            <div>
+              <span class="text-[9px] text-slate-500 block">Row</span>
+              <input type="number" id="insp-y" step="1" onchange="updateSelectedGeom('y', this.value)" class="w-full bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-xs font-mono-num text-slate-100">
+            </div>
+            <div>
+              <span class="text-[9px] text-slate-500 block">W</span>
+              <input type="number" id="insp-w" step="1" min="1" onchange="updateSelectedGeom('w', this.value)" class="w-full bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-xs font-mono-num text-slate-100">
+            </div>
+            <div>
+              <span class="text-[9px] text-slate-500 block">H</span>
+              <input type="number" id="insp-h" step="1" min="1" onchange="updateSelectedGeom('h', this.value)" class="w-full bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-xs font-mono-num text-slate-100">
+            </div>
+          </div>
+        </div>
+
+        <!-- Divider Orientation (Only for Divider) -->
+        <div id="insp-divider-group" class="hidden">
+          <label class="text-[11px] font-medium text-slate-400 block mb-1.5">Orientation</label>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button onclick="setDividerOrientation('horizontal')" id="btn-orient-h" class="py-1.5 text-xs rounded-lg border border-slate-700 bg-slate-800 text-slate-200">Horizontal</button>
+            <button onclick="setDividerOrientation('vertical')" id="btn-orient-v" class="py-1.5 text-xs rounded-lg border border-slate-700 bg-slate-800 text-slate-200">Vertical</button>
+          </div>
+        </div>
+
+        <!-- Corner Bend (Squircle Curvature) -->
+        <div id="insp-bend-group">
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-[11px] font-medium text-slate-400">Corner Bend (Squircle)</label>
+            <span id="insp-bend-val" class="text-[11px] font-mono-num text-sky-400">18</span>
+          </div>
+          <input type="range" id="insp-bend" min="0" max="40" value="18" oninput="updateSelectedProp('bend', Number(this.value))" class="w-full accent-sky-500">
+        </div>
+
+        <!-- Placeholder Skeleton Selector -->
+        <div id="insp-skeleton-group">
+          <label class="text-[11px] font-medium text-slate-400 block mb-1.5">Placeholder Skeleton</label>
+          <select id="insp-skeleton" onchange="updateSelectedProp('skeleton', this.value)" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500">
+            <option value="sirianni">Sirianni Card (Full)</option>
+            <option value="two-col">2-Column Split (Text + Sketch)</option>
+            <option value="lines">Text Lines</option>
+            <option value="bullets">Bullets / List</option>
+            <option value="sketch">Sketch Zone</option>
+            <option value="checklist">Checklist Items</option>
+            <option value="none">None (Empty)</option>
+          </select>
+        </div>
+
+        <!-- Stroke Style & Width -->
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-[11px] font-medium text-slate-400 block mb-1">Ink Style</label>
+            <select id="insp-stroke-style" onchange="updateSelectedProp('strokeStyle', this.value)" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-100">
+              <option value="solid">Solid Ink</option>
+              <option value="dashed">Dashed</option>
+              <option value="dotted">Dotted</option>
+              <option value="double">Double Line</option>
+              <option value="none">No Border</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-[11px] font-medium text-slate-400 block mb-1">Stroke Width</label>
+            <select id="insp-stroke-width" onchange="updateSelectedProp('strokeWidth', Number(this.value))" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-100">
+              <option value="1.2">Fine (0.3mm)</option>
+              <option value="1.8">Medium (0.5mm)</option>
+              <option value="2.6">Bold (0.8mm)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Ink Color -->
+        <div>
+          <label class="text-[11px] font-medium text-slate-400 block mb-1.5">Ink Color</label>
+          <div class="flex items-center gap-2" id="ink-palette"></div>
+        </div>
+
+        <!-- Highlighter Fill Tint -->
+        <div id="insp-fill-group">
+          <label class="text-[11px] font-medium text-slate-400 block mb-1.5">Highlighter Tint</label>
+          <div class="flex items-center gap-2" id="fill-palette"></div>
+        </div>
+
+        <!-- Layer Order -->
+        <div class="pt-2 border-t border-slate-800 flex items-center gap-2">
+          <button onclick="reorderSelected(-1)" class="flex-1 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 transition">Send Back</button>
+          <button onclick="reorderSelected(1)" class="flex-1 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 transition">Bring Front</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Live Floating Dimension Badge -->
+  <div id="live-badge">14 × 20 dots • C1, R1</div>
+
+  <!-- Toast Notification -->
+  <div id="toast">Layout saved</div>
+
+  <script>
+    // =========================================================================
+    // CONFIGURATION & PALETTES
+    // =========================================================================
+    const DOT_PX = 20;          // Pixels per dot spacing at 100% zoom
+    const MARGIN_PX = 36;       // Paper outer margin around the dot grid
+
+    const INK_COLORS = [
+      { name: 'Charcoal Ink', value: '#27272a' },
+      { name: 'Fountain Blue', value: '#1d4ed8' },
+      { name: 'Terracotta', value: '#c2410c' },
+      { name: 'Forest Green', value: '#15803d' },
+      { name: 'Slate', value: '#64748b' }
+    ];
+
+    const FILL_TINTS = [
+      { name: 'None', value: 'transparent' },
+      { name: 'Warm Cream', value: 'rgba(254, 243, 199, 0.45)' },
+      { name: 'Soft Blue', value: 'rgba(219, 234, 254, 0.45)' },
+      { name: 'Mint', value: 'rgba(209, 250, 229, 0.45)' },
+      { name: 'Peach', value: 'rgba(255, 237, 213, 0.5)' },
+      { name: 'Lavender', value: 'rgba(237, 233, 254, 0.45)' }
+    ];
+
+    // =========================================================================
+    // APPLICATION STATE
+    // =========================================================================
+    let state = {
+      cols: 28,
+      rows: 41,
+      snapToDots: true,
+      showSkeletons: true,
+      showRulers: true,
+      zoom: 1,
+      selectedId: null,
+      elements: []
+    };
+
+    let historyStack = [];
+    let historyIndex = -1;
+
+    // Interaction tracking
+    let dragState = null;
+
+    // =========================================================================
+    // INITIALIZATION
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      buildPalettes();
+      loadFromStorage();
+      renderPaperGeometry();
+      renderAllElements();
+      updateToolbarUI();
+      updateInspector();
+      bindGlobalEvents();
+    });
+
+    function buildPalettes() {
+      const inkContainer = document.getElementById('ink-palette');
+      inkContainer.innerHTML = INK_COLORS.map(c => `
+        <button onclick="updateSelectedProp('inkColor', '${c.value}')"
+          data-ink="${c.value}"
+          title="${c.name}"
+          class="w-6 h-6 rounded-full border-2 border-slate-700 hover:scale-110 transition"
+          style="background:${c.value}"></button>
+      `).join('');
+
+      const fillContainer = document.getElementById('fill-palette');
+      fillContainer.innerHTML = FILL_TINTS.map(c => `
+        <button onclick="updateSelectedProp('fillColor', '${c.value}')"
+          data-fill="${c.value}"
+          title="${c.name}"
+          class="w-6 h-6 rounded-full border-2 border-slate-700 hover:scale-110 transition relative overflow-hidden"
+          style="background:${c.value === 'transparent' ? '#fdfbf7' : c.value}">
+          ${c.value === 'transparent' ? '<span class="absolute inset-0 border-t-2 border-rose-500 rotate-45 top-1/2"></span>' : ''}
+        </button>
+      `).join('');
+    }
+
+    // =========================================================================
+    // PRESETS
+    // =========================================================================
+    function createUid() {
+      return 'el_' + Math.random().toString(36).slice(2, 9);
+    }
+
+    function applyPreset(name, saveHist = true) {
+      if (name === 'sirianni-2x2') {
+        state.cols = 28;
+        state.rows = 41;
+        document.getElementById('input-cols').value = 28;
+        document.getElementById('input-rows').value = 41;
+        state.elements = [
+          {
+            id: createUid(), type: 'squircle', x: 0, y: 0, w: 14, h: 20,
+            label: 'TOPIC 01', bend: 18, strokeStyle: 'solid', strokeWidth: 1.8,
+            inkColor: '#27272a', fillColor: 'transparent', skeleton: 'sirianni', locked: false
+          },
+          {
+            id: createUid(), type: 'squircle', x: 14, y: 0, w: 14, h: 20,
+            label: 'TOPIC 02', bend: 18, strokeStyle: 'solid', strokeWidth: 1.8,
+            inkColor: '#27272a', fillColor: 'transparent', skeleton: 'sirianni', locked: false
+          },
+          {
+            id: createUid(), type: 'squircle', x: 0, y: 21, w: 14, h: 20,
+            label: 'TOPIC 03', bend: 18, strokeStyle: 'solid', strokeWidth: 1.8,
+            inkColor: '#27272a', fillColor: 'transparent', skeleton: 'sirianni', locked: false
+          },
+          {
+            id: createUid(), type: 'squircle', x: 14, y: 21, w: 14, h: 20,
+            label: 'TOPIC 04', bend: 18, strokeStyle: 'solid', strokeWidth: 1.8,
+            inkColor: '#27272a', fillColor: 'transparent', skeleton: 'sirianni', locked: false
+          }
+        ];
+        showToast('Loaded Sirianni 2×2 Grid (Four 14×20 cards)');
+      } else if (name === 'sirianni-strips') {
+        state.cols = 28;
+        state.rows = 41;
+        document.getElementById('input-cols').value = 28;
+        document.getElementById('input-rows').value = 41;
+        state.elements = [0, 10, 20, 30].map((rowStart, idx) => ({
+          id: createUid(), type: 'squircle', x: 0, y: rowStart + 1, w: 28, h: 10,
+          label: `STRIP 0${idx + 1}`, bend: 16, strokeStyle: 'solid', strokeWidth: 1.8,
+          inkColor: '#27272a', fillColor: 'transparent', skeleton: 'two-col', locked: false
+        }));
+        showToast('Loaded Sirianni 4 Strips (Four 28×10 cards)');
+      } else if (name === 'blank') {
+        state.elements = [];
+        showToast('Cleared canvas');
+      }
+
+      state.selectedId = null;
+      if (saveHist) pushHistory();
+      renderPaperGeometry();
+      renderAllElements();
+      updateInspector();
+      saveToStorage();
+    }
+
+    // =========================================================================
+    // ADD-ONS CREATION
+    // =========================================================================
+    function addElement(type) {
+      const defaults = {
+        squircle: {
+          w: 14, h: 14, label: 'NEW CARD', bend: 18, strokeStyle: 'solid',
+          strokeWidth: 1.8, inkColor: '#27272a', fillColor: 'transparent', skeleton: 'sirianni'
+        },
+        divider: {
+          w: 14, h: 1, label: '', bend: 12, strokeStyle: 'solid',
+          strokeWidth: 1.8, inkColor: '#27272a', fillColor: 'transparent', skeleton: 'none', orientation: 'horizontal'
+        },
+        pill: {
+          w: 10, h: 2, label: 'SECTION TITLE', bend: 24, strokeStyle: 'solid',
+          strokeWidth: 1.8, inkColor: '#1d4ed8', fillColor: 'rgba(219, 234, 254, 0.45)', skeleton: 'none'
+        },
+        sketch: {
+          w: 10, h: 8, label: 'SKETCH', bend: 16, strokeStyle: 'dashed',
+          strokeWidth: 1.2, inkColor: '#64748b', fillColor: 'transparent', skeleton: 'sketch'
+        },
+        'skeleton-block': {
+          w: 12, h: 6, label: '', bend: 0, strokeStyle: 'none',
+          strokeWidth: 1.2, inkColor: '#64748b', fillColor: 'transparent', skeleton: 'lines'
+        },
+        hook: {
+          w: 14, h: 3, label: 'ONE-LINE HOOK', bend: 14, strokeStyle: 'solid',
+          strokeWidth: 1.2, inkColor: '#c2410c', fillColor: 'rgba(254, 243, 199, 0.45)', skeleton: 'none'
+        },
+        checklist: {
+          w: 12, h: 6, label: 'TASKS', bend: 14, strokeStyle: 'solid',
+          strokeWidth: 1.2, inkColor: '#15803d', fillColor: 'transparent', skeleton: 'checklist'
+        }
+      };
+
+      const cfg = defaults[type] || defaults.squircle;
+      const offset = (state.elements.length % 5);
+      const newEl = {
+        id: createUid(),
+        type,
+        x: Math.min(2 + offset, Math.max(0, state.cols - cfg.w)),
+        y: Math.min(2 + offset, Math.max(0, state.rows - cfg.h)),
+        locked: false,
+        ...cfg
+      };
+
+      state.elements.push(newEl);
+      state.selectedId = newEl.id;
+      pushHistory();
+      renderAllElements();
+      updateInspector();
+      saveToStorage();
+      showToast(`Added ${type.replace('-', ' ')}`);
+    }
+
+    // =========================================================================
+    // PAPER & DOT GRID RENDERING
+    // =========================================================================
+    function renderPaperGeometry() {
+      const paper = document.getElementById('a5-paper');
+      const gridW = state.cols * DOT_PX;
+      const gridH = state.rows * DOT_PX;
+      const totalW = gridW + MARGIN_PX * 2;
+      const totalH = gridH + MARGIN_PX * 2;
+
+      paper.style.width = totalW + 'px';
+      paper.style.height = totalH + 'px';
+      document.getElementById('grid-subtitle').textContent = `${state.cols} × ${state.rows} dots`;
+
+      const svg = document.getElementById('dot-grid-svg');
+      svg.setAttribute('viewBox', `0 0 ${totalW} ${totalH}`);
+
+      let content = '';
+
+      // Subtle center guide crosshair (very faint)
+      const midCol = Math.floor(state.cols / 2);
+      const midRow = Math.floor(state.rows / 2);
+
+      // Draw Dots (cols+1 by rows+1 intersection points so boxes of width 14 span 14 intervals)
+      for (let r = 0; r <= state.rows; r++) {
+        const cy = MARGIN_PX + r * DOT_PX;
+        for (let c = 0; c <= state.cols; c++) {
+          const cx = MARGIN_PX + c * DOT_PX;
+          const isMid = (c === midCol || r === midRow);
+          const radius = isMid ? 1.35 : 1.05;
+          const fill = isMid ? '#a8a29e' : '#c7c1b5';
+          content += `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="${fill}"/>`;
+        }
+      }
+
+      // Draw Rulers if enabled
+      if (state.showRulers) {
+        for (let c = 0; c <= state.cols; c++) {
+          if (c % 5 === 0 || c === midCol || c === state.cols) {
+            const x = MARGIN_PX + c * DOT_PX;
+            const isMid = c === midCol;
+            content += `<text x="${x}" y="${MARGIN_PX - 14}" text-anchor="middle" font-size="9" font-family="JetBrains Mono, monospace" fill="${isMid ? '#0284c7' : '#a8a29e'}" font-weight="${isMid ? '600' : '400'}">${c}</text>`;
+          }
+        }
+        for (let r = 0; r <= state.rows; r++) {
+          if (r % 5 === 0 || r === midRow || r === state.rows) {
+            const y = MARGIN_PX + r * DOT_PX + 3;
+            const isMid = r === midRow;
+            content += `<text x="${MARGIN_PX - 14}" y="${y}" text-anchor="end" font-size="9" font-family="JetBrains Mono, monospace" fill="${isMid ? '#0284c7' : '#a8a29e'}" font-weight="${isMid ? '600' : '400'}">${r}</text>`;
+          }
+        }
+      }
+
+      svg.innerHTML = content;
+      applyZoom();
+    }
+
+    // =========================================================================
+    // SQUIRCLE & BEND-END SVG PATH GENERATORS
+    // =========================================================================
+    function buildSquirclePath(w, h, bend) {
+      // Smooth superellipse-inspired squircle with organic bend ends
+      const maxR = Math.min(w, h) / 2;
+      const r = Math.min(bend, maxR);
+      if (r <= 0.5) {
+        return `M 1 1 L ${w - 1} 1 L ${w - 1} ${h - 1} L 1 ${h - 1} Z`;
+      }
+      // Squircle tension factor (creates softer, continuous-curvature corners than plain arcs)
+      const k = r * 0.22;
+      const x0 = 1, y0 = 1, x1 = w - 1, y1 = h - 1;
+      return [
+        `M ${x0 + r} ${y0}`,
+        `L ${x1 - r} ${y0}`,
+        `C ${x1 - k} ${y0}, ${x1} ${y0 + k}, ${x1} ${y0 + r}`,
+        `L ${x1} ${y1 - r}`,
+        `C ${x1} ${y1 - k}, ${x1 - k} ${y1}, ${x1 - r} ${y1}`,
+        `L ${x0 + r} ${y1}`,
+        `C ${x0 + k} ${y1}, ${x0} ${y1 - k}, ${x0} ${y1 - r}`,
+        `L ${x0} ${y0 + r}`,
+        `C ${x0} ${y0 + k}, ${x0 + k} ${y0}, ${x0 + r} ${y0}`,
+        'Z'
+      ].join(' ');
+    }
+
+    function buildDividerPath(w, h, bend, orientation) {
+      const b = Math.min(bend * 0.45, 10);
+      if (orientation === 'vertical') {
+        const cx = w / 2;
+        return `M ${cx - b} 2 Q ${cx} 2 ${cx} ${2 + b} L ${cx} ${h - 2 - b} Q ${cx} ${h - 2} ${cx + b} ${h - 2}`;
+      }
+      const cy = h / 2;
+      return `M 2 ${cy + b} Q 2 ${cy} ${2 + b} ${cy} L ${w - 2 - b} ${cy} Q ${w - 2} ${cy} ${w - 2} ${cy - b}`;
+    }
+
+    function getStrokeDashArray(style) {
+      if (style === 'dashed') return '6 4';
+      if (style === 'dotted') return '2 4';
+      return '';
+    }
+
+    // =========================================================================
+    // PLACEHOLDER SKELETON RENDERER
+    // =========================================================================
+    function renderSkeletonSVG(el, w, h) {
+      if (!state.showSkeletons || !el.skeleton || el.skeleton === 'none') return '';
+      const pad = 12;
+      const iw = Math.max(10, w - pad * 2);
+      const ih = Math.max(10, h - pad * 2);
+      const skelColor = 'rgba(100, 116, 139, 0.24)';
+      const skelStrong = 'rgba(100, 116, 139, 0.38)';
+
+      if (el.skeleton === 'sirianni') {
+        // 5-Zone Sirianni Card Skeleton: Title+Date, Core Idea, Personal Link, Sketch Box, One-Line Hook
+        const titleH = Math.min(18, ih * 0.1);
+        const yIdea = pad + titleH + 14;
+        const yLink = pad + ih * 0.42;
+        const ySketch = pad + ih * 0.60;
+        const sketchH = Math.max(24, ih * 0.24);
+        const yHook = pad + ih - 12;
+
+        return `
+          <!-- Title & Date Pill -->
+          <rect x="${pad}" y="${pad}" width="${iw * 0.58}" height="${Math.max(8, titleH * 0.65)}" rx="3" fill="${skelStrong}" />
+          <rect x="${pad + iw * 0.72}" y="${pad + 1}" width="${iw * 0.28}" height="${Math.max(6, titleH * 0.5)}" rx="3" fill="${skelColor}" />
+          <line x1="${pad}" y1="${pad + titleH + 4}" x2="${pad + iw}" y2="${pad + titleH + 4}" stroke="${skelColor}" stroke-width="1" />
+
+          <!-- Core Idea Lines -->
+          <rect x="${pad}" y="${yIdea}" width="${iw * 0.92}" height="5" rx="2.5" fill="${skelColor}" />
+          <rect x="${pad}" y="${yIdea + 12}" width="${iw * 0.84}" height="5" rx="2.5" fill="${skelColor}" />
+          <rect x="${pad}" y="${yIdea + 24}" width="${iw * 0.65}" height="5" rx="2.5" fill="${skelColor}" />
+
+          <!-- Personal Link Arrow + Lines -->
+          <path d="M ${pad} ${yLink + 3} L ${pad + 8} ${yLink + 3} M ${pad + 5} ${yLink} L ${pad + 8} ${yLink + 3} L ${pad + 5} ${yLink + 6}" stroke="${skelStrong}" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+          <rect x="${pad + 14}" y="${yLink}" width="${iw - 24}" height="5" rx="2.5" fill="${skelColor}" />
+          <rect x="${pad + 14}" y="${yLink + 11}" width="${(iw - 24) * 0.72}" height="5" rx="2.5" fill="${skelColor}" />
+
+          <!-- Visual Anchor Sketch Box -->
+          <rect x="${pad}" y="${ySketch}" width="${iw}" height="${sketchH}" rx="6" fill="none" stroke="${skelStrong}" stroke-width="1.2" stroke-dasharray="4 3" />
+          <circle cx="${pad + iw/2 - 10}" cy="${ySketch + sketchH/2 - 3}" r="4" fill="none" stroke="${skelColor}" stroke-width="1.2"/>
+          <path d="M ${pad + iw/2 - 22} ${ySketch + sketchH/2 + 9} L ${pad + iw/2 - 4} ${ySketch + sketchH/2 - 1} L ${pad + iw/2 + 8} ${ySketch + sketchH/2 + 9} L ${pad + iw/2 + 16} ${ySketch + sketchH/2 + 2} L ${pad + iw/2 + 24} ${ySketch + sketchH/2 + 9}" fill="none" stroke="${skelColor}" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+          <!-- One-Line Hook -->
+          <rect x="${pad}" y="${yHook}" width="${iw * 0.82}" height="5" rx="2.5" fill="${skelStrong}" />
+          <line x1="${pad}" y1="${yHook + 8}" x2="${pad + iw * 0.82}" y2="${yHook + 8}" stroke="${skelStrong}" stroke-width="1.2" />
+        `;
+      }
+
+      if (el.skeleton === 'two-col') {
+        const leftW = iw * 0.62;
+        const rightX = pad + leftW + 12;
+        const rightW = iw - leftW - 12;
+        return `
+          <rect x="${pad}" y="${pad}" width="${leftW * 0.55}" height="8" rx="3" fill="${skelStrong}" />
+          <rect x="${pad}" y="${pad + 18}" width="${leftW * 0.95}" height="5" rx="2.5" fill="${skelColor}" />
+          <rect x="${pad}" y="${pad + 30}" width="${leftW * 0.88}" height="5" rx="2.5" fill="${skelColor}" />
+          <rect x="${pad}" y="${pad + 42}" width="${leftW * 0.72}" height="5" rx="2.5" fill="${skelColor}" />
+          <rect x="${pad}" y="${pad + ih - 10}" width="${leftW * 0.8}" height="5" rx="2.5" fill="${skelStrong}" />
+
+          <rect x="${rightX}" y="${pad}" width="${rightW}" height="${ih}" rx="6" fill="none" stroke="${skelStrong}" stroke-width="1.2" stroke-dasharray="4 3" />
+          <line x1="${rightX + 8}" y1="${pad + 8}" x2="${rightX + rightW - 8}" y2="${pad + ih - 8}" stroke="${skelColor}" stroke-width="1"/>
+          <line x1="${rightX + rightW - 8}" y1="${pad + 8}" x2="${rightX + 8}" y2="${pad + ih - 8}" stroke="${skelColor}" stroke-width="1"/>
+        `;
+      }
+
+      if (el.skeleton === 'lines') {
+        let lines = '';
+        const step = 14;
+        for (let y = pad + 6; y < h - pad - 4; y += step) {
+          const widthRatio = (y + step >= h - pad - 4) ? 0.65 : 0.92;
+          lines += `<rect x="${pad}" y="${y}" width="${iw * widthRatio}" height="5" rx="2.5" fill="${skelColor}" />`;
+        }
+        return lines;
+      }
+
+      if (el.skeleton === 'bullets') {
+        let items = '';
+        const step = 16;
+        for (let y = pad + 8; y < h - pad - 4; y += step) {
+          items += `<circle cx="${pad + 3}" cy="${y + 2.5}" r="2.5" fill="${skelStrong}" />`;
+          items += `<rect x="${pad + 12}" y="${y}" width="${(iw - 14) * 0.85}" height="5" rx="2.5" fill="${skelColor}" />`;
+        }
+        return items;
+      }
+
+      if (el.skeleton === 'checklist') {
+        let items = '';
+        const step = 18;
+        for (let y = pad + 10; y < h - pad - 4; y += step) {
+          items += `<rect x="${pad}" y="${y - 2}" width="9" height="9" rx="2" fill="none" stroke="${skelStrong}" stroke-width="1.3" />`;
+          items += `<rect x="${pad + 15}" y="${y}" width="${(iw - 18) * 0.82}" height="5" rx="2.5" fill="${skelColor}" />`;
+        }
+        return items;
+      }
+
+      if (el.skeleton === 'sketch') {
+        return `
+          <line x1="${pad}" y1="${pad}" x2="${w - pad}" y2="${h - pad}" stroke="${skelColor}" stroke-width="1" stroke-dasharray="3 3"/>
+          <line x1="${w - pad}" y1="${pad}" x2="${pad}" y2="${h - pad}" stroke="${skelColor}" stroke-width="1" stroke-dasharray="3 3"/>
+          <circle cx="${w/2}" cy="${h/2}" r="${Math.min(iw, ih) * 0.16}" fill="none" stroke="${skelStrong}" stroke-width="1.2"/>
+        `;
+      }
+
+      return '';
+    }
+
+    // =========================================================================
+    // ELEMENTS RENDERING
+    // =========================================================================
+    function renderAllElements() {
+      const layer = document.getElementById('elements-layer');
+      layer.innerHTML = '';
+
+      state.elements.forEach((el, index) => {
+        const div = document.createElement('div');
+        div.className = `canvas-el ${el.id === state.selectedId ? 'selected' : ''} ${el.locked ? 'locked' : ''}`;
+        div.dataset.id = el.id;
+
+        const left = MARGIN_PX + el.x * DOT_PX;
+        const top = MARGIN_PX + el.y * DOT_PX;
+        const width = el.w * DOT_PX;
+        const height = el.h * DOT_PX;
+
+        div.style.left = left + 'px';
+        div.style.top = top + 'px';
+        div.style.width = width + 'px';
+        div.style.height = height + 'px';
+        div.style.zIndex = index + 10;
+
+        // Build inner SVG
+        const dash = getStrokeDashArray(el.strokeStyle);
+        const strokeColor = el.strokeStyle === 'none' ? 'none' : el.inkColor;
+        let shapeSvg = '';
+
+        if (el.type === 'divider') {
+          const d = buildDividerPath(width, height, el.bend, el.orientation || 'horizontal');
+          shapeSvg = `<path d="${d}" fill="none" stroke="${strokeColor}" stroke-width="${el.strokeWidth}" stroke-dasharray="${dash}" stroke-linecap="round" />`;
+        } else {
+          const d = buildSquirclePath(width, height, el.bend);
+          shapeSvg = `<path d="${d}" fill="${el.fillColor}" stroke="${strokeColor}" stroke-width="${el.strokeWidth}" stroke-dasharray="${dash}" stroke-linejoin="round" />`;
+          if (el.strokeStyle === 'double' && width > 16 && height > 16) {
+            const innerD = buildSquirclePath(width - 6, height - 6, Math.max(0, el.bend - 3));
+            shapeSvg += `<g transform="translate(3,3)"><path d="${innerD}" fill="none" stroke="${strokeColor}" stroke-width="${Math.max(1, el.strokeWidth * 0.65)}" /></g>`;
+          }
+        }
+
+        const skeletonSvg = renderSkeletonSVG(el, width, height);
+
+        // Optional Label
+        let labelHtml = '';
+        if (el.label && el.type !== 'divider') {
+          const isPillOrHook = el.type === 'pill' || el.type === 'hook';
+          labelHtml = isPillOrHook
+            ? `<div class="absolute inset-0 flex items-center justify-center px-2 pointer-events-none text-[11px] font-semibold tracking-wide truncate" style="color:${el.inkColor}">${escapeHtml(el.label)}</div>`
+            : `<div class="absolute -top-2.5 left-3 px-1.5 bg-[#fdfbf7] text-[9px] font-mono-num font-semibold tracking-wider uppercase pointer-events-none" style="color:${el.inkColor}">${escapeHtml(el.label)}</div>`;
+        }
+
+        div.innerHTML = `
+          <svg class="w-full h-full overflow-visible pointer-events-none" viewBox="0 0 ${width} ${height}">
+            ${shapeSvg}
+            ${skeletonSvg}
+          </svg>
+          ${labelHtml}
+          <div class="selection-outline"></div>
+          <div class="resize-handle handle-nw" data-handle="nw"></div>
+          <div class="resize-handle handle-n"  data-handle="n"></div>
+          <div class="resize-handle handle-ne" data-handle="ne"></div>
+          <div class="resize-handle handle-e"  data-handle="e"></div>
+          <div class="resize-handle handle-se" data-handle="se"></div>
+          <div class="resize-handle handle-s"  data-handle="s"></div>
+          <div class="resize-handle handle-sw" data-handle="sw"></div>
+          <div class="resize-handle handle-w"  data-handle="w"></div>
+        `;
+
+        div.addEventListener('pointerdown', (e) => handleElementPointerDown(e, el.id));
+        div.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          selectElement(el.id);
+          const inp = document.getElementById('insp-label');
+          if (inp) { inp.focus(); inp.select(); }
+        });
+
+        layer.appendChild(div);
+      });
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    // =========================================================================
+    // DRAGGING & RESIZING (WITH SNAP TO DOTS)
+    // =========================================================================
+    function handleCanvasBackgroundClick(e) {
+      if (e.target.id === 'workspace-scroll' || e.target.id === 'a5-paper' || e.target.id === 'elements-layer' || e.target.id === 'paper-wrapper') {
+        state.selectedId = null;
+        renderAllElements();
+        updateInspector();
+      }
+    }
+
+    function handleElementPointerDown(e, id) {
+      e.stopPropagation();
+      selectElement(id);
+      const el = state.elements.find(item => item.id === id);
+      if (!el || el.locked) return;
+
+      const handle = e.target.dataset.handle || null;
+      dragState = {
+        id,
+        mode: handle ? 'resize' : 'move',
+        handle,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origX: el.x,
+        origY: el.y,
+        origW: el.w,
+        origH: el.h,
+        moved: false
+      };
+
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp);
+    }
+
+    function handlePointerMove(e) {
+      if (!dragState) return;
+      const el = state.elements.find(item => item.id === dragState.id);
+      if (!el) return;
+
+      const effectiveDotPx = DOT_PX * state.zoom;
+      const dxDots = (e.clientX - dragState.startClientX) / effectiveDotPx;
+      const dyDots = (e.clientY - dragState.startClientY) / effectiveDotPx;
+
+      if (Math.abs(dxDots) > 0.05 || Math.abs(dyDots) > 0.05) {
+        dragState.moved = true;
+      }
+
+      const snap = (val) => state.snapToDots ? Math.round(val) : Math.round(val * 10) / 10;
+
+      if (dragState.mode === 'move') {
+        let nx = snap(dragState.origX + dxDots);
+        let ny = snap(dragState.origY + dyDots);
+        nx = Math.max(0, Math.min(state.cols - el.w, nx));
+        ny = Math.max(0, Math.min(state.rows - el.h, ny));
+        el.x = nx;
+        el.y = ny;
+      } else {
+        const h = dragState.handle;
+        let nx = dragState.origX;
+        let ny = dragState.origY;
+        let nw = dragState.origW;
+        let nh = dragState.origH;
+
+        if (h.includes('e')) nw = Math.max(1, snap(dragState.origW + dxDots));
+        if (h.includes('s')) nh = Math.max(1, snap(dragState.origH + dyDots));
+        if (h.includes('w')) {
+          const proposedX = snap(dragState.origX + dxDots);
+          const maxX = dragState.origX + dragState.origW - 1;
+          nx = Math.max(0, Math.min(maxX, proposedX));
+          nw = dragState.origW + (dragState.origX - nx);
+        }
+        if (h.includes('n')) {
+          const proposedY = snap(dragState.origY + dyDots);
+          const maxY = dragState.origY + dragState.origH - 1;
+          ny = Math.max(0, Math.min(maxY, proposedY));
+          nh = dragState.origH + (dragState.origY - ny);
+        }
+
+        // Clamp within paper bounds
+        if (nx + nw > state.cols) nw = state.cols - nx;
+        if (ny + nh > state.rows) nh = state.rows - ny;
+
+        el.x = nx;
+        el.y = ny;
+        el.w = Math.max(1, nw);
+        el.h = Math.max(1, nh);
+      }
+
+      renderAllElements();
+      updateInspector();
+      showLiveBadge(e.clientX, e.clientY, el);
+    }
+
+    function handlePointerUp() {
+      if (dragState && dragState.moved) {
+        pushHistory();
+        saveToStorage();
+      }
+      dragState = null;
+      hideLiveBadge();
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    }
+
+    function showLiveBadge(cx, cy, el) {
+      const badge = document.getElementById('live-badge');
+      badge.style.display = 'block';
+      badge.style.left = (cx + 16) + 'px';
+      badge.style.top = (cy - 28) + 'px';
+      badge.textContent = `${el.w} × ${el.h} dots • C${el.x}, R${el.y}`;
+    }
+
+    function hideLiveBadge() {
+      document.getElementById('live-badge').style.display = 'none';
+    }
+
+    // =========================================================================
+    // INSPECTOR & SELECTION
+    // =========================================================================
+    function selectElement(id) {
+      state.selectedId = id;
+      renderAllElements();
+      updateInspector();
+    }
+
+    function getSelected() {
+      return state.elements.find(e => e.id === state.selectedId) || null;
+    }
+
+    function updateInspector() {
+      const el = getSelected();
+      const empty = document.getElementById('inspector-empty');
+      const content = document.getElementById('inspector-content');
+
+      if (!el) {
+        empty.classList.remove('hidden');
+        content.classList.add('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+      content.classList.remove('hidden');
+
+      document.getElementById('insp-type-badge').textContent = el.type.replace('-', ' ');
+      document.getElementById('insp-label').value = el.label || '';
+      document.getElementById('insp-x').value = el.x;
+      document.getElementById('insp-y').value = el.y;
+      document.getElementById('insp-w').value = el.w;
+      document.getElementById('insp-h').value = el.h;
+      document.getElementById('insp-bend').value = el.bend;
+      document.getElementById('insp-bend-val').textContent = el.bend;
+      document.getElementById('insp-skeleton').value = el.skeleton || 'none';
+      document.getElementById('insp-stroke-style').value = el.strokeStyle || 'solid';
+      document.getElementById('insp-stroke-width').value = el.strokeWidth || 1.8;
+
+      // Contextual visibility
+      const isDiv = el.type === 'divider';
+      document.getElementById('insp-divider-group').classList.toggle('hidden', !isDiv);
+      document.getElementById('insp-skeleton-group').classList.toggle('hidden', isDiv);
+      document.getElementById('insp-fill-group').classList.toggle('hidden', isDiv);
+
+      if (isDiv) {
+        const isH = (el.orientation || 'horizontal') === 'horizontal';
+        document.getElementById('btn-orient-h').classList.toggle('border-sky-500', isH);
+        document.getElementById('btn-orient-v').classList.toggle('border-sky-500', !isH);
+      }
+
+      // Highlight active swatches
+      document.querySelectorAll('#ink-palette button').forEach(btn => {
+        btn.classList.toggle('ring-2', btn.dataset.ink === el.inkColor);
+        btn.classList.toggle('ring-sky-400', btn.dataset.ink === el.inkColor);
+      });
+      document.querySelectorAll('#fill-palette button').forEach(btn => {
+        btn.classList.toggle('ring-2', btn.dataset.fill === el.fillColor);
+        btn.classList.toggle('ring-sky-400', btn.dataset.fill === el.fillColor);
+      });
+
+      const lockBtn = document.getElementById('insp-btn-lock');
+      lockBtn.classList.toggle('text-amber-400', el.locked);
+    }
+
+    function updateSelectedProp(prop, value) {
+      const el = getSelected();
+      if (!el) return;
+      el[prop] = value;
+      if (prop === 'bend') {
+        document.getElementById('insp-bend-val').textContent = value;
+      }
+      renderAllElements();
+      updateInspector();
+      pushHistory();
+      saveToStorage();
+    }
+
+    function updateSelectedGeom(prop, rawVal) {
+      const el = getSelected();
+      if (!el) return;
+      const val = Math.max(prop === 'w' || prop === 'h' ? 1 : 0, Number(rawVal) || 0);
+      el[prop] = val;
+      renderAllElements();
+      pushHistory();
+      saveToStorage();
+    }
+
+    function setDividerOrientation(orient) {
+      const el = getSelected();
+      if (!el || el.type !== 'divider') return;
+      if (el.orientation !== orient) {
+        el.orientation = orient;
+        const temp = el.w;
+        el.w = el.h;
+        el.h = temp;
+      }
+      renderAllElements();
+      updateInspector();
+      pushHistory();
+      saveToStorage();
+    }
+
+    function duplicateSelected() {
+      const el = getSelected();
+      if (!el) return;
+      const copy = JSON.parse(JSON.stringify(el));
+      copy.id = createUid();
+      copy.x = Math.min(state.cols - copy.w, copy.x + 1);
+      copy.y = Math.min(state.rows - copy.h, copy.y + 1);
+      copy.locked = false;
+      state.elements.push(copy);
+      state.selectedId = copy.id;
+      renderAllElements();
+      updateInspector();
+      pushHistory();
+      saveToStorage();
+      showToast('Duplicated element');
+    }
+
+    function deleteSelected() {
+      if (!state.selectedId) return;
+      state.elements = state.elements.filter(e => e.id !== state.selectedId);
+      state.selectedId = null;
+      renderAllElements();
+      updateInspector();
+      pushHistory();
+      saveToStorage();
+    }
+
+    function toggleLockSelected() {
+      const el = getSelected();
+      if (!el) return;
+      el.locked = !el.locked;
+      renderAllElements();
+      updateInspector();
+      saveToStorage();
+      showToast(el.locked ? 'Element locked' : 'Element unlocked');
+    }
+
+    function reorderSelected(dir) {
+      const idx = state.elements.findIndex(e => e.id === state.selectedId);
+      if (idx === -1) return;
+      const target = idx + dir;
+      if (target < 0 || target >= state.elements.length) return;
+      const [item] = state.elements.splice(idx, 1);
+      state.elements.splice(target, 0, item);
+      renderAllElements();
+      pushHistory();
+      saveToStorage();
+    }
+
+    // =========================================================================
+    // TOOLBAR TOGGLES & ZOOM
+    // =========================================================================
+    function toggleSnap() {
+      state.snapToDots = !state.snapToDots;
+      updateToolbarUI();
+      saveToStorage();
+      showToast(state.snapToDots ? 'Snap to Dots: ON' : 'Snap to Dots: OFF (Freehand)');
+    }
+
+    function toggleGlobalSkeletons() {
+      state.showSkeletons = !state.showSkeletons;
+      updateToolbarUI();
+      renderAllElements();
+      saveToStorage();
+      showToast(state.showSkeletons ? 'Placeholder Skeletons: ON' : 'Placeholder Skeletons: HIDDEN');
+    }
+
+    function toggleRulers() {
+      state.showRulers = !state.showRulers;
+      updateToolbarUI();
+      renderPaperGeometry();
+      saveToStorage();
+    }
+
+    function updateGridDims() {
+      state.cols = Math.max(10, Math.min(50, Number(document.getElementById('input-cols').value) || 28));
+      state.rows = Math.max(15, Math.min(70, Number(document.getElementById('input-rows').value) || 41));
+      renderPaperGeometry();
+      renderAllElements();
+      saveToStorage();
+    }
+
+    function updateToolbarUI() {
+      const snapBtn = document.getElementById('btn-snap');
+      snapBtn.className = state.snapToDots
+        ? 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition bg-sky-500/20 border-sky-400/50 text-sky-300'
+        : 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition bg-slate-800 border-slate-700 text-slate-400 hover:text-white';
+
+      const skelBtn = document.getElementById('btn-skeletons');
+      skelBtn.className = state.showSkeletons
+        ? 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+        : 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition bg-slate-800 border-slate-700 text-slate-400 hover:text-white';
+
+      const rulerBtn = document.getElementById('btn-rulers');
+      rulerBtn.className = state.showRulers
+        ? 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition bg-slate-700 border-slate-500 text-white'
+        : 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition bg-slate-800 border-slate-700 text-slate-400 hover:text-white';
+
+      document.getElementById('btn-undo').disabled = historyIndex <= 0;
+      document.getElementById('btn-redo').disabled = historyIndex >= historyStack.length - 1;
+    }
+
+    function setZoom(val) {
+      if (val === 'fit') {
+        const viewport = document.getElementById('workspace-scroll');
+        const totalH = state.rows * DOT_PX + MARGIN_PX * 2;
+        const totalW = state.cols * DOT_PX + MARGIN_PX * 2;
+        const scaleH = (viewport.clientHeight - 64) / totalH;
+        const scaleW = (viewport.clientWidth - 64) / totalW;
+        state.zoom = Math.max(0.4, Math.min(1.5, Math.min(scaleH, scaleW)));
+      } else {
+        state.zoom = Number(val) || 1;
+      }
+      applyZoom();
+    }
+
+    function applyZoom() {
+      const paper = document.getElementById('a5-paper');
+      paper.style.transform = `scale(${state.zoom})`;
+      // Adjust wrapper height so scrollbars reflect scaled height
+      const totalH = (state.rows * DOT_PX + MARGIN_PX * 2) * state.zoom;
+      const totalW = (state.cols * DOT_PX + MARGIN_PX * 2) * state.zoom;
+      const wrapper = document.getElementById('paper-wrapper');
+      wrapper.style.height = totalH + 'px';
+      wrapper.style.width = totalW + 'px';
+    }
+
+    function toggleMobileDrawer(side) {
+      const left = document.getElementById('left-sidebar');
+      const right = document.getElementById('right-sidebar');
+      if (side === 'left') {
+        left.classList.toggle('hidden');
+        left.classList.toggle('flex');
+        right.classList.add('hidden');
+        right.classList.remove('flex');
+      } else {
+        right.classList.toggle('hidden');
+        right.classList.toggle('flex');
+        left.classList.add('hidden');
+        left.classList.remove('flex');
+      }
+    }
+
+    // =========================================================================
+    // KEYBOARD SHORTCUTS & UNDO/REDO
+    // =========================================================================
+    function bindGlobalEvents() {
+      window.addEventListener('keydown', (e) => {
+        const tag = document.activeElement.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+          e.preventDefault();
+          e.shiftKey ? redo() : undo();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+          e.preventDefault();
+          redo();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+          e.preventDefault();
+          duplicateSelected();
+          return;
+        }
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          if (state.selectedId) {
+            e.preventDefault();
+            deleteSelected();
+          }
+          return;
+        }
+
+        const el = getSelected();
+        if (!el || el.locked) return;
+        const step = state.snapToDots ? 1 : 0.2;
+
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+          e.preventDefault();
+          if (e.shiftKey) {
+            if (e.key === 'ArrowRight') el.w = Math.min(state.cols - el.x, +(el.w + step).toFixed(1));
+            if (e.key === 'ArrowLeft')  el.w = Math.max(1, +(el.w - step).toFixed(1));
+            if (e.key === 'ArrowDown')  el.h = Math.min(state.rows - el.y, +(el.h + step).toFixed(1));
+            if (e.key === 'ArrowUp')    el.h = Math.max(1, +(el.h - step).toFixed(1));
+          } else {
+            if (e.key === 'ArrowRight') el.x = Math.min(state.cols - el.w, +(el.x + step).toFixed(1));
+            if (e.key === 'ArrowLeft')  el.x = Math.max(0, +(el.x - step).toFixed(1));
+            if (e.key === 'ArrowDown')  el.y = Math.min(state.rows - el.h, +(el.y + step).toFixed(1));
+            if (e.key === 'ArrowUp')    el.y = Math.max(0, +(el.y - step).toFixed(1));
+          }
+          renderAllElements();
+          updateInspector();
+          saveToStorage();
+        }
+      });
+    }
+
+    function pushHistory() {
+      const snapshot = JSON.stringify({ cols: state.cols, rows: state.rows, elements: state.elements });
+      historyStack = historyStack.slice(0, historyIndex + 1);
+      historyStack.push(snapshot);
+      if (historyStack.length > 50) historyStack.shift();
+      historyIndex = historyStack.length - 1;
+      updateToolbarUI();
+    }
+
+    function undo() {
+      if (historyIndex <= 0) return;
+      historyIndex--;
+      restoreSnapshot(historyStack[historyIndex]);
+    }
+
+    function redo() {
+      if (historyIndex >= historyStack.length - 1) return;
+      historyIndex++;
+      restoreSnapshot(historyStack[historyIndex]);
+    }
+
+    function restoreSnapshot(json) {
+      const data = JSON.parse(json);
+      state.cols = data.cols;
+      state.rows = data.rows;
+      state.elements = data.elements;
+      state.selectedId = null;
+      renderPaperGeometry();
+      renderAllElements();
+      updateInspector();
+      updateToolbarUI();
+      saveToStorage();
+    }
+
+    // =========================================================================
+    // STORAGE, JSON & PNG EXPORT
+    // =========================================================================
+    function saveToStorage() {
+      try {
+        localStorage.setItem('a5_dot_grid_studio_v1', JSON.stringify({
+          cols: state.cols,
+          rows: state.rows,
+          snapToDots: state.snapToDots,
+          showSkeletons: state.showSkeletons,
+          showRulers: state.showRulers,
+          elements: state.elements
+        }));
+      } catch (e) {}
+    }
+
+    function loadFromStorage() {
+      try {
+        const raw = localStorage.getItem('a5_dot_grid_studio_v1');
+        if (raw) {
+          const saved = JSON.parse(raw);
+          state.cols = saved.cols || 28;
+          state.rows = saved.rows || 41;
+          state.snapToDots = saved.snapToDots ?? true;
+          state.showSkeletons = saved.showSkeletons ?? true;
+          state.showRulers = saved.showRulers ?? true;
+          state.elements = saved.elements || [];
+          document.getElementById('input-cols').value = state.cols;
+          document.getElementById('input-rows').value = state.rows;
+          pushHistory();
+          return;
+        }
+      } catch (e) {}
+      applyPreset('sirianni-2x2', true);
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify({
+        cols: state.cols, rows: state.rows, elements: state.elements
+      }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `a5-layout-${state.cols}x${state.rows}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported layout JSON');
+    }
+
+    function importJSON(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const data = JSON.parse(ev.target.result);
+          if (Array.isArray(data.elements)) {
+            state.cols = data.cols || 28;
+            state.rows = data.rows || 41;
+            state.elements = data.elements;
+            document.getElementById('input-cols').value = state.cols;
+            document.getElementById('input-rows').value = state.rows;
+            state.selectedId = null;
+            pushHistory();
+            renderPaperGeometry();
+            renderAllElements();
+            updateInspector();
+            saveToStorage();
+            showToast('Imported layout JSON');
+          }
+        } catch (err) {
+          showToast('Invalid JSON file');
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    }
+
+    function exportPNG() {
+      const totalW = state.cols * DOT_PX + MARGIN_PX * 2;
+      const totalH = state.rows * DOT_PX + MARGIN_PX * 2;
+      const scale = 2; // High-DPI 2x export
+
+      // Assemble a single standalone SVG of the entire A5 page
+      const gridInner = document.getElementById('dot-grid-svg').innerHTML;
+      let elementsSvg = '';
+
+      state.elements.forEach(el => {
+        const left = MARGIN_PX + el.x * DOT_PX;
+        const top = MARGIN_PX + el.y * DOT_PX;
+        const width = el.w * DOT_PX;
+        const height = el.h * DOT_PX;
+        const dash = getStrokeDashArray(el.strokeStyle);
+        const strokeColor = el.strokeStyle === 'none' ? 'none' : el.inkColor;
+
+        let shape = '';
+        if (el.type === 'divider') {
+          shape = `<path d="${buildDividerPath(width, height, el.bend, el.orientation || 'horizontal')}" fill="none" stroke="${strokeColor}" stroke-width="${el.strokeWidth}" stroke-dasharray="${dash}" stroke-linecap="round"/>`;
+        } else {
+          shape = `<path d="${buildSquirclePath(width, height, el.bend)}" fill="${el.fillColor}" stroke="${strokeColor}" stroke-width="${el.strokeWidth}" stroke-dasharray="${dash}" stroke-linejoin="round"/>`;
+          if (el.strokeStyle === 'double' && width > 16 && height > 16) {
+            shape += `<g transform="translate(3,3)"><path d="${buildSquirclePath(width - 6, height - 6, Math.max(0, el.bend - 3))}" fill="none" stroke="${strokeColor}" stroke-width="${Math.max(1, el.strokeWidth * 0.65)}"/></g>`;
+          }
+        }
+
+        const skel = renderSkeletonSVG(el, width, height);
+        let lbl = '';
+        if (el.label && el.type !== 'divider') {
+          if (el.type === 'pill' || el.type === 'hook') {
+            lbl = `<text x="${width/2}" y="${height/2 + 4}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="${el.inkColor}">${escapeHtml(el.label)}</text>`;
+          } else {
+            lbl = `<rect x="10" y="-8" width="${el.label.length * 6.5 + 10}" height="14" fill="#fdfbf7"/><text x="15" y="2" font-family="JetBrains Mono, monospace" font-size="9" font-weight="600" fill="${el.inkColor}">${escapeHtml(el.label.toUpperCase())}</text>`;
+          }
+        }
+
+        elementsSvg += `<g transform="translate(${left}, ${top})">${shape}${skel}${lbl}</g>`;
+      });
+
+      const fullSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}">
+        <rect width="100%" height="100%" fill="#fdfbf7"/>
+        ${gridInner}
+        ${elementsSvg}
+      </svg>`;
+
+      const img = new Image();
+      const svgBlob = new Blob([fullSvg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = totalW * scale;
+        canvas.height = totalH * scale;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(scale, scale);
+        ctx.drawImage(img, 0, 0);
+        URL.revokeObjectURL(url);
+
+        const pngUrl = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = pngUrl;
+        a.download = `a5-dot-grid-${state.cols}x${state.rows}.png`;
+        a.click();
+        showToast('Exported high-DPI PNG');
+      };
+      img.src = url;
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+    }
+  </script>
+</body>
+</html>
